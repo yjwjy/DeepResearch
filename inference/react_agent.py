@@ -1,7 +1,19 @@
 import json
 import json5
 import os
+import sys
+from pathlib import Path
 from typing import Dict, Iterator, List, Literal, Optional, Tuple, Union
+
+# Load .env from project root
+_project_root = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(_project_root))
+
+try:
+    import dotenv
+    dotenv.load_dotenv(os.path.join(_project_root, ".env"))
+except ImportError:
+    pass
 from qwen_agent.llm.schema import Message
 from qwen_agent.utils.utils import build_text_completion_prompt
 from openai import OpenAI, APIError, APIConnectionError, APITimeoutError
@@ -20,8 +32,8 @@ import asyncio
 from tool_file import *
 from tool_scholar import *
 from tool_python import *
-from tool_search import *
-from tool_visit import *
+from web_search import *
+from web_visit import *
 
 OBS_START = '<tool_response>'
 OBS_END = '\n</tool_response>'
@@ -57,13 +69,19 @@ class MultiTurnReactAgent(FnCallAgent):
         return "<think>" in content and "</think>" in content
     
     def call_server(self, msgs, planning_port, max_tries=10):
-        
-        openai_api_key = "EMPTY"
-        openai_api_base = f"http://127.0.0.1:{planning_port}/v1"
+        dashscope_api_key = os.getenv("DASHSCOPE_API_KEY", "")
+        dashscope_base_url = os.getenv("DASHSCOPE_BASE_URL", "")
+        dashscope_model = os.getenv("DASHSCOPE_MODEL_NAME", "qwen3.6-plus")
+
+        if not dashscope_base_url or not dashscope_api_key:
+            raise ValueError(
+                "DASHSCOPE_API_KEY and DASHSCOPE_BASE_URL must be set in .env. "
+                "DASHSCOPE_MODEL_NAME is optional (default: qwen3.6-plus)."
+            )
 
         client = OpenAI(
-            api_key=openai_api_key,
-            base_url=openai_api_base,
+            api_key=dashscope_api_key,
+            base_url=dashscope_base_url,
             timeout=600.0,
         )
 
@@ -72,7 +90,7 @@ class MultiTurnReactAgent(FnCallAgent):
             try:
                 print(f"--- Attempting to call the service, try {attempt + 1}/{max_tries} ---")
                 chat_response = client.chat.completions.create(
-                    model=self.model,
+                    model=dashscope_model,
                     messages=msgs,
                     stop=["\n<tool_response>", "<tool_response>"],
                     temperature=self.llm_generate_cfg.get('temperature', 0.6),
@@ -107,7 +125,7 @@ class MultiTurnReactAgent(FnCallAgent):
             else:
                 print("Error: All retry attempts have been exhausted. The call has failed.")
         
-        return f"vllm server error!!!"
+        return f"DashScope API error after {max_tries} retries!!!"
 
     def count_tokens(self, messages):
         tokenizer = AutoTokenizer.from_pretrained(self.llm_local_path) 
