@@ -29,9 +29,9 @@ from prompt import *
 import time
 import asyncio
 
-from tool_file import *
-from tool_scholar import *
-from tool_python import *
+# from tool_file import *
+# from tool_scholar import *
+# from tool_python import *
 from web_search import *
 from web_visit import *
 
@@ -41,11 +41,11 @@ OBS_END = '\n</tool_response>'
 MAX_LLM_CALL_PER_RUN = int(os.getenv('MAX_LLM_CALL_PER_RUN', 100))
 
 TOOL_CLASS = [
-    FileParser(),
-    Scholar(),
+    # FileParser(),
+    # Scholar(),
     Visit(),
     Search(),
-    PythonInterpreter(),
+    # PythonInterpreter(),
 ]
 TOOL_MAP = {tool.name: tool for tool in TOOL_CLASS}
 
@@ -63,12 +63,12 @@ class MultiTurnReactAgent(FnCallAgent):
                  **kwargs):
 
         self.llm_generate_cfg = llm["generate_cfg"]
-        self.llm_local_path = llm["model"]
+        self.llm_local_path = '/Users/wangjiangyuan/FY27/Qwen3-30B-A3B-Thinking-2507'
 
     def sanity_check_output(self, content):
         return "<think>" in content and "</think>" in content
     
-    def call_server(self, msgs, planning_port, max_tries=10):
+    def call_server(self, msgs, max_tries=10):
         dashscope_api_key = os.getenv("DASHSCOPE_API_KEY", "")
         dashscope_base_url = os.getenv("DASHSCOPE_BASE_URL", "")
         dashscope_model = os.getenv("DASHSCOPE_MODEL_NAME", "qwen3.6-plus")
@@ -89,27 +89,41 @@ class MultiTurnReactAgent(FnCallAgent):
         for attempt in range(max_tries):
             try:
                 print(f"--- Attempting to call the service, try {attempt + 1}/{max_tries} ---")
-                chat_response = client.chat.completions.create(
+                stream = client.chat.completions.create(
                     model=dashscope_model,
                     messages=msgs,
+                    reasoning_effort="none",
+                    extra_headers={"Accept": "text/event-stream"},
                     stop=["\n<tool_response>", "<tool_response>"],
                     temperature=self.llm_generate_cfg.get('temperature', 0.6),
                     top_p=self.llm_generate_cfg.get('top_p', 0.95),
                     logprobs=True,
                     max_tokens=10000,
-                    presence_penalty=self.llm_generate_cfg.get('presence_penalty', 1.1)
+                    presence_penalty=self.llm_generate_cfg.get('presence_penalty', 1.1),
+                    stream=True,
                 )
-                content = chat_response.choices[0].message.content
-
-                # OpenRouter provides API calling. If you want to use OpenRouter, you need to uncomment line 89 - 90.
-                # reasoning_content = "<think>\n" + chat_response.choices[0].message.reasoning.strip() + "\n</think>"
-                # content = reasoning_content + content                
+                # 收集完整的响应
+                full_content = ""
+                reasoning_content = ""
                 
-                if content and content.strip():
-                    print("--- Service call successful, received a valid response ---")
-                    return content.strip()
-                else:
-                    print(f"Warning: Attempt {attempt + 1} received an empty response.")
+                for chunk in stream:
+                    if not hasattr(chunk, 'choices') or not chunk.choices:
+                        continue
+                        
+                    # 处理推理内容（如果模型支持）
+                    if hasattr(chunk.choices[0].delta, 'reasoning_content'):
+                        delta_reasoning = chunk.choices[0].delta.reasoning_content
+                        if delta_reasoning:
+                            reasoning_content += delta_reasoning
+                    
+                    # 处理主要内容
+                    if chunk.choices[0].delta.content is not None:
+                        delta_content = chunk.choices[0].delta.content
+                        full_content += delta_content
+                
+                if not full_content.strip():
+                    raise Exception("Received empty response from model")
+                return full_content.strip()
 
             except (APIError, APIConnectionError, APITimeoutError) as e:
                 print(f"Error: Attempt {attempt + 1} failed with an API or network error: {e}")
@@ -144,7 +158,6 @@ class MultiTurnReactAgent(FnCallAgent):
             question = raw_msg.split("User:")[1].strip() if "User:" in raw_msg else raw_msg 
 
         start_time = time.time()
-        planning_port = data['planning_port']
         answer = data['item']['answer']
         self.user_prompt = question
         system_prompt = SYSTEM_PROMPT
@@ -168,7 +181,7 @@ class MultiTurnReactAgent(FnCallAgent):
                 return result
             round += 1
             num_llm_calls_available -= 1
-            content = self.call_server(messages, planning_port)
+            content = self.call_server(messages)
             print(f'Round {round}: {content}')
             if '<tool_response>' in content:
                 pos = content.find('<tool_response>')
@@ -201,7 +214,7 @@ class MultiTurnReactAgent(FnCallAgent):
             if num_llm_calls_available <= 0 and '<answer>' not in content:
                 messages[-1]['content'] = 'Sorry, the number of llm calls exceeds the limit.'
 
-            max_tokens = 110 * 1024
+            max_tokens = 128 * 1024
             token_count = self.count_tokens(messages)
             print(f"round: {round}, token count: {token_count}")
 
@@ -209,7 +222,7 @@ class MultiTurnReactAgent(FnCallAgent):
                 print(f"Token quantity exceeds the limit: {token_count} > {max_tokens}")
                 
                 messages[-1]['content'] = "You have now reached the maximum context length you can handle. You should stop making tool calls and, based on all the information above, think again and provide what you consider the most likely answer in the following format:<think>your final thinking</think>\n<answer>your answer</answer>"
-                content = self.call_server(messages, planning_port)
+                content = self.call_server(messages)
                 messages.append({"role": "assistant", "content": content.strip()})
                 if '<answer>' in content and '</answer>' in content:
                     prediction = messages[-1]['content'].split('<answer>')[1].split('</answer>')[0]

@@ -9,17 +9,18 @@ from datetime import datetime
 from react_agent import MultiTurnReactAgent
 import time
 import math
+import pandas as pd
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", type=str, default="")
     parser.add_argument("--output", type=str, default="")
-    parser.add_argument("--dataset", type=str, default="gaia")
+    parser.add_argument("--dataset", type=str, default="eval_data/example.jsonl")
     parser.add_argument("--temperature", type=float, default=0.6)
     parser.add_argument("--top_p", type=float, default=0.95)
     parser.add_argument("--presence_penalty", type=float, default=1.1)
     parser.add_argument("--max_workers", type=int, default=20)
-    parser.add_argument("--roll_out_count", type=int, default=3)
+    parser.add_argument("--roll_out_count", type=int, default=1)
     parser.add_argument("--total_splits", type=int, default=1)
     parser.add_argument("--worker_split", type=int, default=1)
     args = parser.parse_args()
@@ -37,7 +38,7 @@ if __name__ == "__main__":
 
     model_name = os.path.basename(model.rstrip('/'))
 
-    model_dir = os.path.join(output_base, f"{model_name}_sglang")
+    model_dir = os.path.join(output_base, f"{model_name}")
     dataset_dir = os.path.join(model_dir, args.dataset)
 
     os.makedirs(dataset_dir, exist_ok=True)
@@ -60,9 +61,14 @@ if __name__ == "__main__":
         elif data_filepath.endswith(".jsonl"):
             with open(data_filepath, "r", encoding="utf-8") as f:
                 items = [json.loads(line) for line in f]
+        elif data_filepath.endswith(".csv"):
+            df = pd.read_csv(data_filepath)
+            # Rename CSV columns to match the expected field names
+            if "extracted_question" in df.columns:
+                df = df.rename(columns={"extracted_question": "question"})
+            items = df.to_dict("records")
         else:
-            raise ValueError("Unsupported file extension. Please use .json or .jsonl files.")
-        items = items
+            raise ValueError("Unsupported file extension. Please use .json, .jsonl, or .csv files.")
     except FileNotFoundError:
         print(f"Error: Input file not found at {data_filepath}")
         exit(1)
@@ -109,13 +115,6 @@ if __name__ == "__main__":
 
     tasks_to_run_all = []
     per_rollout_task_counts = {i: 0 for i in range(1, roll_out_count + 1)}
-    # Define ports
-    planning_ports = [6001, 6002, 6003, 6004, 6005, 6006, 6007, 6008]
-    # Round-robin state
-    planning_rr_idx = 0
-    summary_rr_idx = 0
-    # Sticky assignment per question
-    question_to_ports = {}
     for rollout_idx in range(1, roll_out_count + 1):
         processed_queries = processed_queries_per_rollout[rollout_idx]
         for item in items:
@@ -132,16 +131,9 @@ if __name__ == "__main__":
                 continue
 
             if question not in processed_queries:
-                # Ensure sticky and balanced port assignment per unique question
-                if question not in question_to_ports:
-                    planning_port = planning_ports[planning_rr_idx % len(planning_ports)]
-                    question_to_ports[question] = planning_port
-                    planning_rr_idx += 1
-                planning_port = question_to_ports[question]
                 tasks_to_run_all.append({
                     "item": item.copy(),
                     "rollout_idx": rollout_idx,
-                    "planning_port": planning_port,
                 })
                 per_rollout_task_counts[rollout_idx] += 1
 
@@ -166,7 +158,8 @@ if __name__ == "__main__":
 
         test_agent = MultiTurnReactAgent(
             llm=llm_cfg,
-            function_list=["search", "visit", "google_scholar", "PythonInterpreter"]
+            function_list=["search", "visit"]
+            # function_list=["search", "visit", "google_scholar", "PythonInterpreter"]
         )
 
         write_locks = {i: threading.Lock() for i in range(1, roll_out_count + 1)}

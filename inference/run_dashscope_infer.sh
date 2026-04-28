@@ -34,12 +34,12 @@ fi
 
 echo "DASHSCOPE_BASE_URL : $DASHSCOPE_BASE_URL"
 echo "DASHSCOPE_MODEL_NAME: ${DASHSCOPE_MODEL_NAME:-qwen3.6-plus}"
-echo "DATASET            : ${DATASET:-gaia}"
+echo "DATASET            : ${DATASET:-eval_data/browsecomp_testset_sampled.csv}"
 echo "OUTPUT_PATH        : ${OUTPUT_PATH:-./outputs}"
-echo "MAX_WORKERS        : ${MAX_WORKERS:-20}"
+echo "MAX_WORKERS        : ${MAX_WORKERS:-4}"
 echo "TEMPERATURE        : ${TEMPERATURE:-0.6}"
 echo "PRESENCE_PENALTY   : ${PRESENCE_PENALTY:-1.1}"
-echo "ROLLOUT_COUNT      : ${ROLLOUT_COUNT:-3}"
+echo "ROLLOUT_COUNT      : ${ROLLOUT_COUNT:-1}"
 
 # Default model name if not set
 export DASHSCOPE_MODEL_NAME="${DASHSCOPE_MODEL_NAME:-qwen3.6-plus}"
@@ -52,12 +52,12 @@ echo "=============================================="
 cd "$(dirname -- "${BASH_SOURCE[0]}")"
 
 python -u run_multi_react.py \
-    --dataset "${DATASET:-gaia}" \
+    --dataset "${DATASET:-eval_data/browsecomp_testset_sampled.csv}" \
     --output "${OUTPUT_PATH:-./outputs}" \
-    --max_workers "${MAX_WORKERS:-20}" \
+    --max_workers "${MAX_WORKERS:-4}" \
     --model "${DASHSCOPE_MODEL_NAME}" \
     --temperature "${TEMPERATURE:-0.6}" \
     --presence_penalty "${PRESENCE_PENALTY:-1.1}" \
     --total_splits "${WORLD_SIZE:-1}" \
     --worker_split "$((${RANK:-0} + 1))" \
-    --roll_out_count "${ROLLOUT_COUNT:-3}"
+    --roll_out_count "${ROLLOUT_COUNT:-1}"

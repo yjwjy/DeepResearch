@@ -1,8 +1,10 @@
 # Environment files
 .env
 .history
+*/eval_data/
 
 # Python
+*__pycache__*
 __pycache__/
 *.py[cod]
 *$py.class
